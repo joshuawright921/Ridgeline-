@@ -1,0 +1,26 @@
+name: Feature request
+description: An idea that would help EW or signal planning.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Describe the planning task in general terms. Don't include real equipment parameters, tactics or unit information.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The planning question or briefing product you need.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+    validations:
+      required: true
+  - type: textarea
+    id: refs
+    attributes:
+      label: Public references
+      description: Open standards or papers (for example ITU-R recommendations) that describe the method, if any.

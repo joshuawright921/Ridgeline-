@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - name: Block data files that must never be committed
+        run: |
+          bad=$(git ls-files | grep -iE '\.(dt[0-2]|hgt|kmz|kml|env|pem)$|_plan\.json$' || true)
+          if [ -n "$bad" ]; then
+            echo "::error::These files must not be in the repository (see SECURITY.md):"
+            echo "$bad"
+            exit 1
+          fi
+
+      - name: Build
+        run: python build.py
+
+      - name: Check the build is one offline file
+        run: |
+          f=dist/Ridgeline.html
+          if grep -qiE '<script[^>]+src=|<link[^>]+href=["'"'"']https?:' "$f"; then
+            echo "::error::Ridgeline.html loads an external script or stylesheet"; exit 1
+          fi
+          echo "Built $(wc -c < "$f") bytes"
+
+      - name: Make synthetic test terrain
+        run: python test/make_fixtures.py
+
+      - name: Engine tests
+        run: node test/run_tests.js
+
+      - name: Check the relay compiles
+        run: python -m py_compile relay/ridgeline_relay.py
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Ridgeline-html
+          path: dist/Ridgeline.html
+          retention-days: 30

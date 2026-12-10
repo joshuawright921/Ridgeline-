@@ -1,0 +1,51 @@
+name: Bug report
+description: Something doesn't work or gives a wrong result.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This is a public site.** Don't include real frequencies, locations, unit names, threat parameters, DTED, KMZ files or plan files. Reproduce the problem with **Try demo terrain** and notional emitters. See [SECURITY.md](https://github.com/joshuawright921/Ridgeline-/blob/main/SECURITY.md).
+  - type: checkboxes
+    id: data
+    attributes:
+      label: Data check
+      options:
+        - label: This report contains only synthetic or notional data, and nothing classified, CUI or limited-distribution.
+          required: true
+  - type: input
+    id: version
+    attributes:
+      label: Ridgeline version
+      description: From the release you downloaded, or the commit if you built it.
+      placeholder: v1.0.0
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and version
+      placeholder: Edge 131 on Windows 11
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Click Try demo terrain
+        2. Add a VHF manpack radio and a Jammer directional
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected, and what happened
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots or console errors
+      description: Press F12 and open the Console tab for errors. Check that screenshots show only demo data.

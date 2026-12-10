@@ -1,0 +1,16 @@
+{
+  "name": "ridgeline",
+  "version": "1.0.0",
+  "private": true,
+  "description": "RF coverage and EW planning over real terrain, in one offline web page.",
+  "license": "CC0-1.0",
+  "scripts": {
+    "build": "python build.py",
+    "fixtures": "python test/make_fixtures.py",
+    "test": "node test/run_tests.js",
+    "guide": "node -e \"require('fs').mkdirSync('dist',{recursive:true})\" && node tools/build_doc.js docs/USER_GUIDE.md dist/Ridgeline_User_Guide.docx"
+  },
+  "devDependencies": {
+    "docx": "^9.5.0"
+  }
+}

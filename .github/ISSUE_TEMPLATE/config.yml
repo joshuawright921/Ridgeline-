@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability or posted sensitive data
+    url: https://github.com/joshuawright921/Ridgeline-/security/advisories/new
+    about: Report privately. Don't open a public issue.
+  - name: User guide
+    url: https://github.com/joshuawright921/Ridgeline-/blob/main/docs/USER_GUIDE.md
+    about: Check the guide and its troubleshooting table first.
