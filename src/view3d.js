@@ -200,13 +200,13 @@ function drawOverlay3d(g, cam, w, h, sc) {
   { // lines of bearing draped on the terrain
     const P = (la, lo) => { const x = (lo - m.lon0) * m.kx, z = -(la - m.lat0) * m.ky, yv = (S.terrain.elev(la, lo) / 1000 - m.mn) * e + 0.004 * Math.max(m.wKm, m.hKm) / 40; const q = project(cam, w, h, x, yv, z); return q ? [q[0], q[1]] : null; };
     drawLOBsWith(g, P, sc, 40);
-    drawMeshWith(g, em => { const p = emWorld(em), q = project(cam, w, h, p[0], p[1] * e + Math.max(pin, em.txHeight / 1000 * e), p[2]); return q ? [q[0], q[1]] : null; }, sc);
+    drawMeshWith(g, em => { const p = emWorld(em), q = project(cam, w, h, p[0], p[1] * e + Math.max(pin, Math.max(0, aglOf(em)) / 1000 * e), p[2]); return q ? [q[0], q[1]] : null; }, sc);
   }
   const list = S.emitters.filter(em => em.lat != null).map(em => {
     const p = emWorld(em);
     const inside = em.lat <= V3.area.north && em.lat >= V3.area.south && em.lon >= V3.area.west && em.lon <= V3.area.east;
     const gnd = project(cam, w, h, p[0], p[1] * e, p[2]);
-    const top = project(cam, w, h, p[0], p[1] * e + Math.max(pin, em.txHeight / 1000 * e), p[2]);
+    const top = project(cam, w, h, p[0], p[1] * e + Math.max(pin, Math.max(0, aglOf(em)) / 1000 * e), p[2]);
     return { em, gnd, top, inside };
   }).filter(o => o.gnd && o.top && o.inside).sort((a, b) => b.top[2] - a.top[2]);
   for (const { em, gnd, top } of list) {

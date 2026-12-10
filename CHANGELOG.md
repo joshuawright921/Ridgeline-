@@ -2,6 +2,18 @@
 
 All notable changes are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.1.0] - 2026-12-10
+
+### Added
+- **Height reference for every antenna: above ground (AGL) or above mean sea level (MSL).** An MSL emitter holds its altitude as it moves, like a UAS, and its height above the ground follows the terrain.
+  - The editor shows ground elevation, AGL and MSL (in metres and feet), and switching the reference keeps the same physical height.
+  - Altitudes below the ground are flagged in the editor and the emitter list.
+- **Airborne receivers:** set the target receiver to an MSL altitude to map coverage to aircraft. Where the ground is higher than the aircraft, no coverage is shown.
+- **UAS templates:** UAS relay, UAS jammer and ENY UAS datalink, placed at a height above the ground and then held at that MSL altitude.
+- **Heights everywhere:** honored in coverage, link status, jamming, signature, DF coverage, lines of bearing, mesh links, the path profile (heights above ground at both ends), 3D pins, KMZ and slides.
+- **Live altitude:** the relay passes altitude from Lattice (`altitudeAglMeters`, or `altitudeHaeMeters` used as MSL) and from `POST /update` (`altAglM` or `altMslM`).
+- Engine tests for MSL paths, below-terrain handling and airborne-receiver coverage.
+
 ## [1.0.0] - 2026-12-10
 
 First public release.

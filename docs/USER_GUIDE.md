@@ -52,16 +52,19 @@ Each emitter has a **Role**, set in the emitter editor:
 - DF / intercept team (30–88 MHz search band, ±3°, −115 dBm, 6 m mast, 40 km range)
 - ENY emitter (46.5 MHz, 5 W, 2 m)
 - ENY jammer (VHF barrage, 50 MHz center, 40 MHz band, 50 W)
+- UAS relay at fixed altitude (2.4 GHz, 1 W, placed 150 m above the ground)
+- UAS jammer at fixed altitude (VHF, 10 W, 20 MHz band, placed 300 m above the ground)
+- ENY UAS datalink (2.4 GHz, 1 W, placed 120 m above the ground)
 - Blank
 
 **Editor fields**
 - **Location:** an MGRS grid (`13S EC 12345 67890`) or `lat, lon`. Or click **Pick on map**, or drag the emitter on the map.
-- **Transmitter:** frequency, power (W), antenna gain (dBi), mast height (m AGL), line loss, other losses, and an omni or directional pattern (azimuth, beamwidth, front-to-back). The editor shows the transmit power and EIRP in dBm.
+- **Transmitter:** frequency, power (W), antenna gain (dBi), antenna height or altitude (see [Antenna heights and UAS](#antenna-heights-and-uas)), line loss, other losses, and an omni or directional pattern (azimuth, beamwidth, front-to-back). The editor shows the transmit power and EIRP in dBm.
 - **Mesh network** (Comms only): a name such as `MANET 1`. Nodes with the same name try to link with each other. Leave it blank if the emitter isn't in a mesh.
 - **Jammer:** jamming bandwidth. The editor shows which friendly radios fall inside the band and which are off frequency.
 - **ENY:** "Jams a band of" (MHz). Set it above 0 to make the ENY emitter a jammer for the mesh analysis.
-- **Sensor:** search band (from/to MHz), bearing accuracy (° RMS), sensitivity, antenna gain, mast height and line loss.
-- **Target receiver** (Comms and Jammer only): the receiver at the other end, with its height, gain, line loss and sensitivity. For a jammer, this is the receiver being attacked.
+- **Sensor:** search band (from/to MHz), bearing accuracy (° RMS), sensitivity, antenna gain, antenna height or altitude and line loss. A sensor at an MSL altitude is an airborne DF or intercept payload.
+- **Target receiver** (Comms and Jammer only): the receiver at the other end, with its height (AGL or MSL), gain, line loss and sensitivity. For a jammer, this is the receiver being attacked.
 - **Coverage radius** (or **Intercept range** for sensors):
   - Use the slider (up to 300 km), type any value up to 1000 km, or drag the amber handle on the ring around the selected emitter.
   - **Use this radius for all emitters** copies it to every emitter.
@@ -69,6 +72,36 @@ Each emitter has a **Role**, set in the emitter editor:
 - **Duplicate** and **Delete** buttons are at the bottom of the editor. Each emitter's checkbox in the list includes or excludes it.
 
 **Save plan** and **Open plan** store emitters, settings and reported bearings as JSON; terrain isn't included. Ridgeline also saves the current plan in the browser automatically.
+
+---
+
+## Antenna heights and UAS
+
+Every antenna height has a **Height reference**:
+
+| Reference | Means | Use it for |
+|---|---|---|
+| **Above ground (AGL)** | Height above the ground directly under the antenna | Masts, vehicles, manpacks, tethered aerostats |
+| **Above sea level (MSL)** | A fixed altitude | UAS and aircraft holding an altitude |
+
+**How MSL works**
+- **The altitude stays fixed as you move the emitter**, so its height above the ground changes with the terrain under it, as it would for a UAS.
+- **The editor shows both numbers:** the ground elevation at the emitter, and the antenna height in m AGL and m MSL, with feet for airspace coordination.
+- **Switching the reference keeps the same physical height.** For example, 150 m AGL over 2,281 m ground becomes 2,431 m MSL.
+- **Below-ground warning:** an MSL altitude below the ground at the emitter is shown in red in the editor and marked "(below ground)" in the list. The model puts it on the ground until you raise it.
+
+**UAS templates** (UAS relay, UAS jammer, ENY UAS datalink) are placed a set height above the ground where you drop them, then hold that MSL altitude. If no terrain is loaded yet, they convert when you load it.
+
+**Airborne receivers**
+- Set the **Target receiver** height reference to **MSL** to map coverage to aircraft flying at one altitude everywhere. For example: where can the ground station reach a UAS at 2,600 m MSL?
+- Where the ground is higher than that altitude, the aircraft would be inside the terrain, so no coverage is shown there.
+
+**Everywhere heights are used:** coverage, link status, jamming, signature, DF coverage, lines of bearing, mesh links, the path profile (which shows both ends' heights above the ground), 3D pins, KMZ descriptions and slides.
+
+**Limits**
+- **Vertical antenna patterns aren't modeled.** A UAS antenna's gain toward the ground, and nulls under the aircraft, aren't included.
+- **No flight paths:** the altitude is fixed for each emitter.
+- **Live feed:** Lattice reports height above the WGS84 ellipsoid (HAE), not MSL, and uses it as MSL. The two differ by the local geoid height, which is tens of metres (about −17 m in Colorado). Where Lattice also reports height above ground, Ridgeline uses that instead.
 
 ---
 
@@ -275,7 +308,7 @@ KMZ export works with LOBs alone, with no coverage run.
 - **Bullington** uses one equivalent edge and gives larger, optimistic coverage.
 - Earth curvature is handled through the k-factor, plus an optional clutter loss in dB/km.
 
-**Not modeled:** buildings, detailed vegetation, interference other than modeled jammers, HF skywave (NVIS), ducting, and vertical antenna patterns. Antenna heights are above ground level at each point, so a drone flying at a fixed altitude above sea level is only approximated.
+**Not modeled:** buildings, detailed vegetation, interference other than modeled jammers, HF skywave (NVIS), ducting, and vertical antenna patterns. Airborne emitters and receivers can use a fixed MSL altitude (see [Antenna heights and UAS](#antenna-heights-and-uas)).
 
 **EW cautions**
 - **Signature:** the conservative (Deygout) model makes your signature look *smaller*. For "where can the enemy hear us" products, consider Bullington.
@@ -302,12 +335,13 @@ python ridgeline_relay.py --lattice-url https://<your-lattice-host> --templates 
 
 In Ridgeline, open **Live feed**, enter `http://localhost:8765` and click **Connect**.
 
-- **Data:** the relay streams entities from Lattice `POST /api/v1/entities/stream`, reading position, name, disposition, ontology and the `signal` component.
+- **Data:** the relay streams entities from Lattice `POST /api/v1/entities/stream`, reading position, altitude, name, disposition, ontology and the `signal` component. Altitude comes from `altitudeAglMeters` if present, otherwise `altitudeHaeMeters`, used as MSL.
 - **Filters:** `--templates`, `--dispositions`, `--require-signal`, `--name-contains`.
 - **TLS:** `--ca-file` for DoD certificates.
 - **Other viewers:** start the relay with `--host 0.0.0.0 --key <phrase>`. Viewers open `http://<host>:8765/?key=<phrase>`.
 - **Other systems** can post positions:
   `POST /update {"uid":"r1","name":"Retrans 1","lat":38.7,"lon":-104.8,"freqMHz":52.5}`
+  Add `"altAglM": 10` (above ground) or `"altMslM": 2600` (fixed altitude, such as a UAS) to set the antenna height.
 
 ---
 

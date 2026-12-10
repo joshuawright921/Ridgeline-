@@ -8,7 +8,7 @@ const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 
 /* ------------------------------------------------------------------ state */
 const COLORS = ['#E3A93B', '#5AB0F0', '#E8739E', '#8FD47E', '#B48CF2', '#F28C5E', '#4FD1C5', '#EFD65C', '#9FB4C7', '#F06A6A'];
-const BASE_EM = { role: 'comms', meshNet: '', eJamBw: 0, jamBwMHz: 10, dfLoMHz: 30, dfHiMHz: 88, dfAccDeg: 3, freqMHz: 50, powerW: 5, txGain: 0, txHeight: 2, txLoss: 0.5, antType: 'omni', az: 0, bw: 60, fbr: 20,
+const BASE_EM = { altRef: 'agl', rxAltRef: 'agl', role: 'comms', meshNet: '', eJamBw: 0, jamBwMHz: 10, dfLoMHz: 30, dfHiMHz: 88, dfAccDeg: 3, freqMHz: 50, powerW: 5, txGain: 0, txHeight: 2, txLoss: 0.5, antType: 'omni', az: 0, bw: 60, fbr: 20,
   rxHeight: 2, rxGain: 0, rxLoss: 0.5, rxSens: -110, radiusKm: 20, miscLoss: 0 };
 const TEMPLATES = [
   { label: 'VHF manpack radio (50 MHz, 5 W)', name: 'VHF manpack' },
@@ -21,6 +21,9 @@ const TEMPLATES = [
   { label: 'DF / intercept team (VHF sensor)', name: 'DF team', role: 'sensor', freqMHz: 59, dfLoMHz: 30, dfHiMHz: 88, dfAccDeg: 3, powerW: 0, txGain: 2, txHeight: 6, txLoss: 1, rxSens: -115, radiusKm: 40 },
   { label: 'ENY emitter (VHF radio, 5 W)', name: 'ENY radio', role: 'eny', color: '#F06A6A', freqMHz: 46.5, powerW: 5, txGain: 0, txHeight: 2, txLoss: 0.5, radiusKm: 30 },
   { label: 'ENY jammer (VHF barrage, 50 W)', name: 'ENY jammer', role: 'eny', color: '#F06A6A', freqMHz: 50, eJamBw: 40, powerW: 50, txGain: 2, txHeight: 4, txLoss: 1, radiusKm: 40 },
+  { label: 'UAS relay at fixed altitude (2.4 GHz, 1 W)', name: 'UAS relay', altRef: 'msl', placeAgl: 150, freqMHz: 2400, powerW: 1, txGain: 3, txHeight: 150, txLoss: 0.5, rxGain: 3, rxLoss: 1, rxSens: -95, radiusKm: 40 },
+  { label: 'UAS jammer at fixed altitude (VHF, 10 W)', name: 'UAS jammer', role: 'jammer', altRef: 'msl', placeAgl: 300, jamBwMHz: 20, freqMHz: 50, powerW: 10, txGain: 2, txHeight: 300, txLoss: 0.5, rxSens: -110, radiusKm: 40 },
+  { label: 'ENY UAS datalink (2.4 GHz, 1 W)', name: 'ENY UAS', role: 'eny', color: '#F06A6A', altRef: 'msl', placeAgl: 120, freqMHz: 2440, powerW: 1, txGain: 2, txHeight: 120, txLoss: 0.5, radiusKm: 40 },
   { label: 'Blank emitter', name: 'Emitter' }
 ];
 const CLS = {
@@ -103,6 +106,7 @@ function terrainChanged() {
   $('tileCount').textContent = n ? n + ' tile' + (n === 1 ? '' : 's') + (sb ? ' + ' + sb + ' standby' : '') : 'none loaded';
   $('demoHint').style.display = n ? 'none' : '';
   updateEmpty();
+  S.emitters.forEach(applyPlaceAgl); renderList(); if (selEm()) renderEditor();
   baseDirty = true; markStale(); draw(); scheduleProfile();
 }
 function updateEmpty() { $('empty').style.display = (S.terrain.empty && !S.emitters.length) ? 'flex' : 'none'; }
@@ -115,7 +119,45 @@ function newEmitter(tplIdx, lat, lon) {
   delete em.label;
   em.name = uniqueName(t.name || 'Emitter');
   S.emitters.push(em);
+  applyPlaceAgl(em);
   return em;
+}
+/* ---- antenna heights: AGL (above the ground under the antenna) or MSL (fixed altitude, as a UAS flies) */
+const FT = 3.28084;
+const isMsl = r => r === 'msl';
+function groundAt(lat, lon) { return S.terrain.empty || lat == null ? 0 : S.terrain.elev(lat, lon); }
+function aglOf(em) { return isMsl(em.altRef) ? em.txHeight - groundAt(em.lat, em.lon) : em.txHeight; }
+function mslOf(em) { return isMsl(em.altRef) ? em.txHeight : groundAt(em.lat, em.lon) + em.txHeight; }
+function rxAglAtSite(em) { return isMsl(em.rxAltRef) ? em.rxHeight - groundAt(em.lat, em.lon) : em.rxHeight; }
+function belowGround(em) { return isMsl(em.altRef) && em.lat != null && !S.terrain.empty && aglOf(em) < 0; }
+function pairRefs(a, bRef) { return { tx: isMsl(a.altRef) ? 'msl' : 'agl', rx: isMsl(bRef) ? 'msl' : 'agl' }; }
+function htTxt(em) { return isMsl(em.altRef) ? fmt(em.txHeight, 0) + ' m MSL' + (em.lat != null && !S.terrain.empty ? ' (' + fmt(Math.max(0, aglOf(em)), 0) + ' m AGL)' : '') : fmt(em.txHeight) + ' m AGL'; }
+function rxHtTxt(em) { return isMsl(em.rxAltRef) ? fmt(em.rxHeight, 0) + ' m MSL' : fmt(em.rxHeight) + ' m AGL'; }
+function mastTxt(em) { return isMsl(em.altRef) ? fmt(em.txHeight, 0) + ' m MSL' : fmt(em.txHeight, 0) + ' m mast'; }
+/* Templates for aircraft give a height above the ground; once placed on loaded terrain it becomes a fixed MSL altitude. */
+function applyPlaceAgl(em) {
+  if (em.placeAgl == null || em.lat == null || S.terrain.empty) return;
+  if (isMsl(em.altRef)) em.txHeight = Math.round(groundAt(em.lat, em.lon) + em.placeAgl);
+  delete em.placeAgl;
+}
+function convertRef(em, seg, v) {
+  const g = groundAt(em.lat, em.lon), k = seg === 'altRef' ? 'txHeight' : 'rxHeight';
+  em[k] = isMsl(v) ? Math.round(g + em[k]) : Math.max(0, Math.round(em[k] - g));
+  if (seg === 'altRef') delete em.placeAgl;
+}
+function altCalc(em) {
+  if (em.lat == null) return isMsl(em.altRef) ? 'The altitude is fixed above sea level, so the height above ground changes as you move it, like a UAS holding altitude.' : '';
+  const g = groundAt(em.lat, em.lon), agl = aglOf(em), msl = mslOf(em);
+  const ft = v => Math.round(v * FT).toLocaleString() + ' ft';
+  if (S.terrain.empty) return 'No terrain loaded, so the ground is taken as sea level.';
+  let h = 'Ground here <b>' + Math.round(g).toLocaleString() + ' m</b>. Antenna ' + (agl < 0 ? '<b>' + Math.round(-agl).toLocaleString() + ' m below the ground</b>' : '<b>' + Math.round(agl).toLocaleString() + ' m AGL</b> (' + ft(agl) + ')') + ', <b>' + Math.round(msl).toLocaleString() + ' m MSL</b> (' + ft(msl) + ').';
+  if (isMsl(em.altRef)) h += agl < 0 ? '<br><span style="color:var(--red)">That altitude is below the ground here. Raise it to at least ' + Math.ceil(g + 10).toLocaleString() + ' m MSL.</span>' : ' Moving it keeps this altitude.';
+  return h;
+}
+function rxAltCalc(em) {
+  if (!isMsl(em.rxAltRef)) return '';
+  const site = em.lat == null || S.terrain.empty ? '' : ' That is about <b>' + Math.round(rxAglAtSite(em)).toLocaleString() + ' m AGL</b> at this emitter.';
+  return 'Receivers are taken to be flying at <b>' + Math.round(em.rxHeight).toLocaleString() + ' m MSL</b> (' + Math.round(em.rxHeight * FT).toLocaleString() + ' ft) everywhere.' + site + ' Where the ground is higher than that, no coverage is shown.';
 }
 function uniqueName(base) {
   const names = new Set(S.emitters.map(e => e.name));
@@ -132,6 +174,10 @@ function removeEm(id) {
   renderList(); renderEditor(); refreshLayers(); markStale(); draw(); persist(); updateEmpty(); scheduleProfile();
 }
 function emMeta(em) {
+  const alt = isMsl(em.altRef) ? ', ' + fmt(em.txHeight, 0) + ' m MSL' + (belowGround(em) ? ' (below ground)' : '') : '';
+  return emMeta0(em) + alt;
+}
+function emMeta0(em) {
   const loc = em.lat == null ? 'not placed' : E.toMGRS(em.lat, em.lon, 4);
   if (isEny(em)) return 'ENY, ' + fmt(em.freqMHz, em.freqMHz < 100 ? 2 : 0) + ' MHz, ' + fmt(em.powerW, em.powerW < 10 ? 1 : 0) + ' W, ' + (em.lat == null ? 'not placed' : E.toMGRS(em.lat, em.lon, 4));
   if (isSensor(em)) return 'Sensor, ' + fmt(em.dfLoMHz, 0) + '–' + fmt(em.dfHiMHz, 0) + ' MHz, ' + (em.lat == null ? 'not placed' : E.toMGRS(em.lat, em.lon, 4));
@@ -178,20 +224,23 @@ function renderEditor() {
     (isEny(em) ? '<p class="hint" style="margin:6px 0 0">An enemy emitter. Your DF teams try to get a LOB on it; it is left out of friendly coverage.</p><div class="g2">' + n('eJamBw', 'Jams a band of', 'any', 'MHz, 0 = no') + '<div></div></div>' : '') +
     (em.role === 'comms' || !em.role ? '<label class="f">Mesh network</label><input type="text" data-k="meshNet" list="meshNames" value="' + E.xmlEsc(em.meshNet || '') + '" placeholder="Not in a mesh"><datalist id="meshNames">' + [...new Set(S.emitters.map(meshName).filter(Boolean))].map(m => '<option value="' + E.xmlEsc(m) + '">').join('') + '</datalist><p class="hint" style="margin:4px 0 0">Nodes with the same mesh name try to link with each other over the terrain.</p>' : '') +
     (isSensor(em) ? '<p class="hint" style="margin:6px 0 0">A DF or intercept team. It does not transmit. The DF coverage view uses it to show where you get a LOB, cut or fix.</p><div class="g2">' +
-      n('dfLoMHz', 'Search band from', 'any', 'MHz') + n('dfHiMHz', 'Search band to', 'any', 'MHz') + n('dfAccDeg', 'Bearing accuracy', 0.5, '° RMS') + n('rxSens', 'Sensitivity', 1, 'dBm') + n('txGain', 'Antenna gain', 0.5, 'dBi') + n('txHeight', 'Antenna height', 0.5, 'm AGL') + n('txLoss', 'Cable and line loss', 0.5, 'dB') + '</div>' +
+      n('dfLoMHz', 'Search band from', 'any', 'MHz') + n('dfHiMHz', 'Search band to', 'any', 'MHz') + n('dfAccDeg', 'Bearing accuracy', 0.5, '° RMS') + n('rxSens', 'Sensitivity', 1, 'dBm') + n('txGain', 'Antenna gain', 0.5, 'dBi') + n('txHeight', isMsl(em.altRef) ? 'Altitude' : 'Antenna height', 0.5, isMsl(em.altRef) ? 'm MSL' : 'm AGL') + n('txLoss', 'Cable and line loss', 0.5, 'dB') + '</div>' +
+      '<label class="f">Height reference</label><div class="seg" data-seg="altRef"><button data-v="agl" class="' + (isMsl(em.altRef) ? '' : 'on') + '">Above ground (AGL)</button><button data-v="msl" class="' + (isMsl(em.altRef) ? 'on' : '') + '">Above sea level (MSL)</button></div>' + '<div class="calc" data-calc="alt"></div>' +
       '<label class="f">Antenna pattern</label><div class="seg" data-seg="antType"><button data-v="omni" class="' + (em.antType !== 'dir' ? 'on' : '') + '">Omnidirectional</button><button data-v="dir" class="' + (em.antType === 'dir' ? 'on' : '') + '">Directional</button></div>' +
       (em.antType === 'dir' ? '<div class="g3">' + n('az', 'Azimuth', 1, '°T') + n('bw', 'Beamwidth', 1, '°') + n('fbr', 'Front/back', 1, 'dB') + '</div>' : '') + '</div>' : '') +
     (isSensor(em) ? '' :
     (isJammer(em) ? '<div class="g2">' + n('jamBwMHz', 'Jamming bandwidth', 'any', 'MHz') + '<div></div></div><div class="calc" data-calc="band"></div>' : '') +
     '<div class="g2">' +
-    n('freqMHz', isJammer(em) ? 'Center frequency' : 'Frequency', 'any', 'MHz') + n('powerW', 'Power', 'any', 'W') + n('txGain', 'Antenna gain', 0.5, 'dBi') + n('txHeight', 'Antenna height', 0.5, 'm AGL') +
+    n('freqMHz', isJammer(em) ? 'Center frequency' : 'Frequency', 'any', 'MHz') + n('powerW', 'Power', 'any', 'W') + n('txGain', 'Antenna gain', 0.5, 'dBi') + n('txHeight', isMsl(em.altRef) ? 'Altitude' : 'Antenna height', 0.5, isMsl(em.altRef) ? 'm MSL' : 'm AGL') +
     n('txLoss', 'Cable and line loss', 0.5, 'dB') + n('miscLoss', 'Other losses', 0.5, 'dB') + '</div>' +
+    '<label class="f">Height reference</label><div class="seg" data-seg="altRef"><button data-v="agl" class="' + (isMsl(em.altRef) ? '' : 'on') + '">Above ground (AGL)</button><button data-v="msl" class="' + (isMsl(em.altRef) ? 'on' : '') + '">Above sea level (MSL)</button></div>' + '<div class="calc" data-calc="alt"></div>' +
     '<label class="f">Antenna pattern</label><div class="seg" data-seg="antType"><button data-v="omni" class="' + (em.antType !== 'dir' ? 'on' : '') + '">Omnidirectional</button><button data-v="dir" class="' + (em.antType === 'dir' ? 'on' : '') + '">Directional</button></div>' +
     (em.antType === 'dir' ? '<div class="g3">' + n('az', 'Azimuth', 1, '°T') + n('bw', 'Beamwidth', 1, '°') + n('fbr', 'Front/back', 1, 'dB') + '</div>' : '') +
     '<div class="calc" data-calc="eirp"></div></div>' +
     (isEny(em) ? '' : '<div class="grp"><h4>Target receiver</h4>') +
     '<p class="hint" style="margin:4px 0 0">' + (isJammer(em) ? 'The receiver this jammer is attacking. Use the same settings as the friendly receiver.' : 'The receiver this emitter is talking to. Sensitivity sets where the link is denied.') + '</p><div class="g2">' +
-    (isEny(em) ? '' : n('rxHeight', 'Antenna height', 0.5, 'm AGL') + n('rxGain', 'Antenna gain', 0.5, 'dBi') + n('rxLoss', 'Cable and line loss', 0.5, 'dB') + n('rxSens', 'Sensitivity', 1, 'dBm') + '</div></div>')) +
+    (isEny(em) ? '' : n('rxHeight', isMsl(em.rxAltRef) ? 'Altitude' : 'Antenna height', 0.5, isMsl(em.rxAltRef) ? 'm MSL' : 'm AGL') + n('rxGain', 'Antenna gain', 0.5, 'dBi') + n('rxLoss', 'Cable and line loss', 0.5, 'dB') + n('rxSens', 'Sensitivity', 1, 'dBm') + '</div>' +
+      '<label class="f">Height reference</label><div class="seg" data-seg="rxAltRef"><button data-v="agl" class="' + (isMsl(em.rxAltRef) ? '' : 'on') + '">Above ground (AGL)</button><button data-v="msl" class="' + (isMsl(em.rxAltRef) ? 'on' : '') + '">Above sea level (MSL)</button></div>' + '<div class="calc" data-calc="rxalt"></div></div>')) +
     '<div class="grp"><h4>Display</h4><div class="g2">' +
     '<div><label class="f">Color</label><select data-k="color">' + COLORS.map(c => '<option value="' + c + '"' + (c === em.color ? ' selected' : '') + ' style="background:' + c + '">' + c + '</option>').join('') + '</select></div></div>' +
     '<div class="row" style="margin-top:12px"><button class="btn" data-act="profile">Path profile</button><button class="btn" data-act="dup">Duplicate</button><button class="btn" data-act="del" style="color:var(--red)">Delete</button></div></div>';
@@ -209,6 +258,8 @@ function renderEditor() {
         (hit.length ? 'Reaches <b>' + hit.map(e => E.xmlEsc(e.name)).join(', ') + '</b>. ' : '') +
         (miss.length ? '<span style="color:var(--amber)">Off frequency for ' + miss.map(e => E.xmlEsc(e.name) + ' (' + fmt(e.freqMHz, e.freqMHz < 100 ? 2 : 0) + ' MHz)').join(', ') + '; no effect on ' + (miss.length > 1 ? 'them' : 'it') + '.</span>' : '');
     }
+    const altEl = ed.querySelector('[data-calc=alt]'); if (altEl) altEl.innerHTML = altCalc(em);
+    const rxAltEl = ed.querySelector('[data-calc=rxalt]'); if (rxAltEl) { rxAltEl.innerHTML = rxAltCalc(em); rxAltEl.style.display = rxAltEl.innerHTML ? '' : 'none'; }
     const eirpEl = ed.querySelector('[data-calc=eirp]'); if (eirpEl) eirpEl.innerHTML = 'Transmit power <b>' + fmt(pdbm) + ' dBm</b>, EIRP <b>' + fmt(E.eirpDbm(em)) + ' dBm</b>, wavelength ' + fmt(299.792458 / em.freqMHz, 2) + ' m';
   };
   calc();
@@ -232,7 +283,7 @@ function renderEditor() {
     });
   });
   ed.querySelectorAll('[data-k=radiusKm]').forEach(inp => inp.addEventListener('change', () => ringIntoView(em)));
-  ed.querySelectorAll('[data-seg] button').forEach(b => b.onclick = () => { em[b.parentNode.dataset.seg] = b.dataset.v; if (b.dataset.v === 'eny') { em.color = '#F06A6A'; em.meshNet = ''; } if (b.dataset.v !== 'comms') em.meshNet = ''; if (b.dataset.v === 'sensor' && !(em.dfHiMHz > em.dfLoMHz)) { em.dfLoMHz = 30; em.dfHiMHz = 88; } renderEditor(); renderList(); markStale(); draw(); persist(); });
+  ed.querySelectorAll('[data-seg] button').forEach(b => b.onclick = () => { const sg = b.parentNode.dataset.seg; if ((sg === 'altRef' || sg === 'rxAltRef') && (em[sg] || 'agl') !== b.dataset.v) convertRef(em, sg, b.dataset.v); em[sg] = b.dataset.v; if (b.dataset.v === 'eny') { em.color = '#F06A6A'; em.meshNet = ''; } if (b.dataset.v !== 'comms') em.meshNet = ''; if (b.dataset.v === 'sensor' && !(em.dfHiMHz > em.dfLoMHz)) { em.dfLoMHz = 30; em.dfHiMHz = 88; } renderEditor(); renderList(); markStale(); draw(); persist(); });
   ed.querySelectorAll('[data-act]').forEach(b => b.onclick = () => {
     const a = b.dataset.act;
     if (a === 'close') select(null);
@@ -263,7 +314,7 @@ function missingTiles(em) {
 }
 function radiusInfo(em, el) {
   if (!el) return;
-  const hor = 4.12 * (Math.sqrt(Math.max(0, em.txHeight)) + Math.sqrt(Math.max(0, em.rxHeight)));
+  const hor = 4.12 * (Math.sqrt(Math.max(0, aglOf(em))) + Math.sqrt(Math.max(0, rxAglAtSite(em))));
   const res = $('res').value === 'auto' ? autoRes([em]) : parseFloat($('res').value);
   const cells = Math.round(em.radiusKm * 2000 / res);
   let h = 'Radio horizon over flat ground for these antenna heights is <b>' + fmt(hor, 1) + ' km</b>; hills and high ground extend or cut it. ' +
@@ -745,7 +796,7 @@ function runSignature(quiet) {
   const d = S.disp;
   running = true; const my = ++runId;
   const set = settings();
-  const emc = ems.map(e => { const c = JSON.parse(JSON.stringify(e)); delete c.trail; c.rxHeight = d.sigHeight; c.rxGain = 0; c.rxLoss = 0; c.radiusKm = Math.max(1, d.sigRadius); return c; });
+  const emc = ems.map(e => { const c = JSON.parse(JSON.stringify(e)); delete c.trail; c.rxHeight = d.sigHeight; c.rxAltRef = 'agl'; c.rxGain = 0; c.rxLoss = 0; c.radiusKm = Math.max(1, d.sigRadius); return c; });
   const grid = E.makeGrid(emc, resFor(emc), 4e6), n = grid.nx * grid.ny;
   const miss = [...new Set(emc.flatMap(missingTiles))];
   if (miss.length && !quiet) toast('Terrain missing for ' + miss.slice(0, 5).join(', ') + (miss.length > 5 ? ' and ' + (miss.length - 5) + ' more' : '') + ' inside the ' + d.sigRadius + ' km signature area. Load those DTED tiles for accurate results.', 7000);
@@ -826,7 +877,7 @@ function runDF(quiet) {
   // receiver height = assumed enemy antenna height. Sensor gain, loss and sensitivity are applied afterwards.
   const emc = sens.map(e => { const c = JSON.parse(JSON.stringify(e)); delete c.trail;
     c.sGain = e.txGain; c.sLoss = e.txLoss; c.sSens = e.rxSens;
-    c.freqMHz = d.dfFreq; c.powerW = 0.001; c.txGain = 0; c.txLoss = 0; c.miscLoss = 0; c.rxHeight = d.dfHeight; c.rxGain = 0; c.rxLoss = 0; return c; });
+    c.freqMHz = d.dfFreq; c.powerW = 0.001; c.txGain = 0; c.txLoss = 0; c.miscLoss = 0; c.rxHeight = d.dfHeight; c.rxAltRef = 'agl'; c.rxGain = 0; c.rxLoss = 0; return c; });
   const grid = E.makeGrid(emc, resFor(emc), 4e6), n = grid.nx * grid.ny;
   const miss = [...new Set(emc.flatMap(missingTiles))];
   if (miss.length && !quiet) toast('Terrain missing for ' + miss.slice(0, 5).join(', ') + (miss.length > 5 ? ' and ' + (miss.length - 5) + ' more' : '') + ' inside the sensors\' range. Load those DTED tiles for accurate results.', 7000);
@@ -938,15 +989,15 @@ function drawMarker(g, em, x, y, sc) {
 }
 function emSubLabel(em, mast) {
   const f = fmt(em.freqMHz, em.freqMHz < 100 ? 2 : 0) + ' MHz  ';
-  if (isSensor(em)) return 'DF ' + fmt(em.dfLoMHz, 0) + '–' + fmt(em.dfHiMHz, 0) + ' MHz  ±' + fmt(em.dfAccDeg, 1) + '°' + (mast ? '  ' + fmt(em.txHeight, 0) + ' m mast' : '');
+  if (isSensor(em)) return 'DF ' + fmt(em.dfLoMHz, 0) + '–' + fmt(em.dfHiMHz, 0) + ' MHz  ±' + fmt(em.dfAccDeg, 1) + '°' + (mast ? '  ' + mastTxt(em) : '');
   if (isEny(em)) return 'ENY  ' + f + fmt(em.powerW, em.powerW < 10 ? 1 : 0) + ' W';
-  return f + fmt(em.powerW, em.powerW < 10 ? 1 : 0) + ' W' + (mast ? '  ' + fmt(em.txHeight, 0) + ' m mast' : '');
+  return f + fmt(em.powerW, em.powerW < 10 ? 1 : 0) + ' W' + (mast ? '  ' + mastTxt(em) : '');
 }
 
 /* -------- lines of bearing: which DF teams detect each ENY emitter, and the resulting LOB, cut or fix */
 const KIND_TXT = { none: 'Not detected', lob: 'LOB only', parallel: 'LOBs too parallel', cut: 'CUT', fix: 'FIX' };
 let lobCache = null;
-function lobKey(list) { return list.map(e => [e.id, e.name, e.lat, e.lon, e.freqMHz, e.powerW, e.txGain, e.txHeight, e.txLoss, e.miscLoss, e.antType, e.az, e.bw, e.fbr, e.dfLoMHz, e.dfHiMHz, e.dfAccDeg, e.rxSens, e.radiusKm, e.color].join(',')).join(';'); }
+function lobKey(list) { return list.map(e => [e.id, e.name, e.lat, e.lon, e.freqMHz, e.powerW, e.txGain, e.txHeight, e.altRef, e.txLoss, e.miscLoss, e.antType, e.az, e.bw, e.fbr, e.dfLoMHz, e.dfHiMHz, e.dfAccDeg, e.rxSens, e.radiusKm, e.color].join(',')).join(';'); }
 function fixFrom(lat0, lon0, list, guessLL) {
   const L = list.map(l => { const xy = E.toLocal(lat0, lon0, l.lat, l.lon); return { x: xy[0], y: xy[1], brg: l.brg, sd: l.sd }; });
   const f = E.lobFix(L, guessLL ? E.toLocal(lat0, lon0, guessLL[0], guessLL[1]) : null); if (!f) return null;
@@ -965,7 +1016,7 @@ function computeLOBs() {
       const dist = E.distM(s.lat, s.lon, e.lat, e.lon), brg = E.bearing(s.lat, s.lon, e.lat, e.lon), o = { s, dist, brg, ok: false };
       if (e.freqMHz < s.dfLoMHz || e.freqMHz > s.dfHiMHz) { o.reason = o.short = 'off band'; return o; }
       if (dist > s.radiusKm * 1000) { o.reason = o.short = 'out of range'; return o; }
-      const p = E.pathLoss(S.terrain, e.lat, e.lon, s.lat, s.lon, e.txHeight, s.txHeight, e.freqMHz, set);
+      const p = E.pathLoss(S.terrain, e.lat, e.lon, s.lat, s.lon, e.txHeight, s.txHeight, e.freqMHz, set, null, false, pairRefs(e, s.altRef));
       o.level = E.eirpDbm(e) - E.patternLossDb(e, E.bearing(e.lat, e.lon, s.lat, s.lon)) - (e.miscLoss || 0) - p.total + s.txGain - s.txLoss;
       o.margin = o.level - s.rxSens; o.los = p.los;
       if (o.margin < S.disp.dfMargin) {
@@ -1115,7 +1166,7 @@ function computeMesh() {
       if (!(isJammer(j) ? jamCovers(j, { freqMHz: f }) : enyJams(j, f))) continue;
       const d = E.distM(j.lat, j.lon, rx.lat, rx.lon); if (d > j.radiusKm * 1000) continue;
       const k = j.id + '>' + rx.id + '@' + f;
-      if (!jl.has(k)) { const p = E.pathLoss(S.terrain, j.lat, j.lon, rx.lat, rx.lon, j.txHeight, rx.txHeight, f, set); jl.set(k, E.eirpDbm(j) - E.patternLossDb(j, E.bearing(j.lat, j.lon, rx.lat, rx.lon)) - (j.miscLoss || 0) - p.total + rx.txGain - rx.txLoss); }
+      if (!jl.has(k)) { const p = E.pathLoss(S.terrain, j.lat, j.lon, rx.lat, rx.lon, j.txHeight, rx.txHeight, f, set, null, false, pairRefs(j, rx.altRef)); jl.set(k, E.eirpDbm(j) - E.patternLossDb(j, E.bearing(j.lat, j.lon, rx.lat, rx.lon)) - (j.miscLoss || 0) - p.total + rx.txGain - rx.txLoss); }
       pw += Math.pow(10, jl.get(k) / 10); who.push(j);
     }
     return pw > 0 ? { js: 10 * Math.log10(pw) - lvl, who } : null;
@@ -1130,7 +1181,7 @@ function computeMesh() {
       const L = { a, b, i, j, dist };
       if (Math.abs(a.freqMHz - b.freqMHz) > 0.0005) { L.status = 'down'; L.reason = 'different frequency'; links.push(L); continue; }
       if (dist > Math.max(a.radiusKm, b.radiusKm) * 1000) { L.status = 'down'; L.reason = 'beyond analysis radius'; L.far = true; links.push(L); continue; }
-      const p = E.pathLoss(S.terrain, a.lat, a.lon, b.lat, b.lon, a.txHeight, b.txHeight, a.freqMHz, set);
+      const p = E.pathLoss(S.terrain, a.lat, a.lon, b.lat, b.lon, a.txHeight, b.txHeight, a.freqMHz, set, null, false, pairRefs(a, b.altRef));
       const lab = E.eirpDbm(a) - E.patternLossDb(a, E.bearing(a.lat, a.lon, b.lat, b.lon)) - (a.miscLoss || 0) - p.total + b.txGain - b.txLoss;
       const lba = E.eirpDbm(b) - E.patternLossDb(b, E.bearing(b.lat, b.lon, a.lat, a.lon)) - (b.miscLoss || 0) - p.total + a.txGain - a.txLoss;
       L.mAB = lab - b.rxSens; L.mBA = lba - a.rxSens; L.margin = Math.min(L.mAB, L.mBA); L.los = p.los;
@@ -1792,6 +1843,7 @@ function profEndpoints() {
 function setProfilePair(from, to) { S.profile = { from, to }; updateProfile(); }
 function runProfile(lat, lon) { const em = pickProfileEm(); if (!em) return; S.profile = { from: em.id, lat, lon }; updateProfile(); }
 function onPlaced(em) {
+  applyPlaceAgl(em);
   const prev = S.lastPlacedId && S.emitters.find(e => e.id === S.lastPlacedId && e.lat != null && e.id !== em.id);
   S.lastPlacedId = em.id;
   if (prev) setProfilePair(prev.id, em.id); else scheduleProfile();
@@ -1830,7 +1882,7 @@ function updateProfile() {
   const rxH = b ? b.txHeight : a.rxHeight, rxG = b ? b.txGain : a.rxGain, rxL = b ? b.txLoss : a.rxLoss, sens = b ? b.rxSens : a.rxSens;
   const set = settings(); set.maxSamples = 1500; set.stepM = Math.min(set.stepM, 30);
   const pf = isSensor(a) && b && !isSensor(b) ? b.freqMHz : a.freqMHz;
-  const p = E.pathLoss(S.terrain, a.lat, a.lon, lat, lon, a.txHeight, rxH, pf, set, null, true);
+  const p = E.pathLoss(S.terrain, a.lat, a.lon, lat, lon, a.txHeight, rxH, pf, set, null, true, pairRefs(a, b ? b.altRef : a.rxAltRef));
   const brg = E.bearing(a.lat, a.lon, lat, lon);
   const rx = E.rxLevel(Object.assign({}, a, { rxGain: rxG, rxLoss: rxL }), p.total, brg), margin = rx - sens;
   const pr = p.profile; let minClr = Infinity;
@@ -1842,10 +1894,12 @@ function updateProfile() {
   const row = (k, v, st) => '<div><span>' + k + '</span><b' + (st ? ' style="' + st + '"' : '') + '>' + v + '</b></div>';
   const offF = b && Math.abs(a.freqMHz - b.freqMHz) > 0.0005 && !(isJammer(a) && jamCovers(a, b)) && !isSensor(a) && !isSensor(b);
   $('profStats').innerHTML =
+    (p.txBelow || p.rxBelow ? '<p class="hint" style="color:var(--red);margin:0 0 6px">' + E.xmlEsc(p.txBelow ? a.name : (b ? b.name : 'The receiver')) + '\'s MSL altitude is below the ground there, so it is placed on the ground for this path.</p>' : '') +
     (offF ? '<p class="hint" style="color:var(--amber);margin:0 0 6px">Different frequencies (' + fmt(a.freqMHz, 2) + ' and ' + fmt(b.freqMHz, 2) + ' MHz), so these two can\'t talk directly. Shown for terrain only.</p>' : '') +
     row('Distance', fmt(p.d / 1000, 2) + ' km') + row('Bearing', fmt(brg, 0) + '° true') +
     row('Path', p.los ? 'Line of sight' : 'Obstructed', p.los ? 'color:var(--teal)' : 'color:var(--red)') +
     row('Fresnel clearance', fmt(Math.max(-999, minClr * 100), 0) + '%') +
+    row('Heights above ground', fmt(p.aglTx, 0) + ' m to ' + fmt(p.aglRx, 0) + ' m') +
     row('Free-space loss', fmt(p.fspl) + ' dB') + row('Terrain loss', fmt(p.diff) + ' dB') + (p.clutter ? row('Clutter loss', fmt(p.clutter) + ' dB') : '') +
     row('Total path loss', fmt(p.total) + ' dB') + levelRows();
   function levelRows() {
@@ -1938,12 +1992,12 @@ function legendPng(spec) {
 function roundRect(g, x, y, w, h, r) { g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h); }
 function emitterHtml(em) {
   const r = (a, b) => '<tr><td style="color:#555;padding-right:10px">' + a + '</td><td><b>' + b + '</b></td></tr>';
-  if (isSensor(em)) return '<table style="font-family:sans-serif;font-size:12px">' + r('Role', 'DF / intercept sensor') + r('Location', E.toMGRS(em.lat, em.lon, 5)) + r('Search band', fmt(em.dfLoMHz, 1) + ' to ' + fmt(em.dfHiMHz, 1) + ' MHz') + r('Bearing accuracy', '±' + fmt(em.dfAccDeg, 1) + '° RMS') + r('Sensitivity', fmt(em.rxSens, 0) + ' dBm') + r('Antenna', fmt(em.txGain) + ' dBi, ' + fmt(em.txHeight) + ' m AGL') + r('Intercept range', fmt(em.radiusKm, 0) + ' km') + '</table>';
+  if (isSensor(em)) return '<table style="font-family:sans-serif;font-size:12px">' + r('Role', 'DF / intercept sensor') + r('Location', E.toMGRS(em.lat, em.lon, 5)) + r('Search band', fmt(em.dfLoMHz, 1) + ' to ' + fmt(em.dfHiMHz, 1) + ' MHz') + r('Bearing accuracy', '±' + fmt(em.dfAccDeg, 1) + '° RMS') + r('Sensitivity', fmt(em.rxSens, 0) + ' dBm') + r('Antenna', fmt(em.txGain) + ' dBi, ' + htTxt(em)) + r('Intercept range', fmt(em.radiusKm, 0) + ' km') + '</table>';
   return '<table style="font-family:sans-serif;font-size:12px">' +
     r('Location', E.toMGRS(em.lat, em.lon, 5)) + r('Frequency', fmt(em.freqMHz, 3) + ' MHz') + r('Power', fmt(em.powerW, 1) + ' W (' + fmt(10 * Math.log10(em.powerW * 1000)) + ' dBm)') +
     r('Antenna', (em.antType === 'dir' ? 'Directional, ' + fmt(em.az, 0) + '° az, ' + fmt(em.bw, 0) + '° beam' : 'Omnidirectional') + ', ' + fmt(em.txGain) + ' dBi') +
-    r('Antenna height', fmt(em.txHeight) + ' m AGL') + r('EIRP', fmt(E.eirpDbm(em)) + ' dBm') +
-    r('Receiver', fmt(em.rxHeight) + ' m AGL, ' + fmt(em.rxGain) + ' dBi, threshold ' + fmt(em.rxSens, 0) + ' dBm') + r('Analysis radius', fmt(em.radiusKm, 0) + ' km') + '</table>';
+    r('Antenna height', htTxt(em)) + r('EIRP', fmt(E.eirpDbm(em)) + ' dBm') +
+    r('Receiver', rxHtTxt(em) + ', ' + fmt(em.rxGain) + ' dBi, threshold ' + fmt(em.rxSens, 0) + ' dBm') + r('Analysis radius', fmt(em.radiusKm, 0) + ' km') + '</table>';
 }
 function modelText(set) {
   const m = { deygout: 'Free-space loss plus terrain diffraction (Deygout, 3 edges, ITU-R P.526 knife-edge)', bullington: 'Free-space loss plus terrain diffraction (Bullington, ITU-R P.526 knife-edge)', fspl: 'Free-space loss only' }[set.model];
@@ -2245,9 +2299,10 @@ function liveTrack(m) {
     em.uid = m.uid; em.source = m.source || 'live'; em.trail = [];
     em.name = m.name ? uniqueName(m.name) : em.name;
   }
-  if (m.params) for (const k of NUM_FIELDS.concat(['antType', 'color', 'enabled'])) if (m.params[k] != null) em[k] = m.params[k];
+  if (m.params) for (const k of NUM_FIELDS.concat(['antType', 'color', 'enabled', 'altRef', 'rxAltRef'])) if (m.params[k] != null) em[k] = m.params[k];
   if (m.name && !isNew) em.name = m.name;
   if (m.freqMHz) em.freqMHz = m.freqMHz;
+  if (typeof m.altM === 'number' && isFinite(m.altM)) { em.altRef = m.altRef === 'msl' ? 'msl' : 'agl'; em.txHeight = Math.max(m.altRef === 'msl' ? -500 : 0, m.altM); delete em.placeAgl; }
   const moved = em.lat == null || E.distM(em.lat, em.lon, m.lat, m.lon) > 5;
   em.lat = m.lat; em.lon = m.lon; em.lastSeen = Date.now(); em.disposition = m.disposition; em.rssi = m.rssiDbm;
   if (moved) { em.trail = em.trail || []; em.trail.push([m.lat, m.lon]); if (em.trail.length > 80) em.trail.shift(); LIVE.moved = true; }
@@ -2268,7 +2323,7 @@ function publishSoon() {
   clearTimeout(pubT);
   pubT = setTimeout(() => {
     const items = S.emitters.filter(e => e.source === 'plan' && e.lat != null).map(e => {
-      const params = {}; for (const k of NUM_FIELDS.concat(['antType', 'color'])) params[k] = e[k];
+      const params = {}; for (const k of NUM_FIELDS.concat(['antType', 'color', 'altRef', 'rxAltRef'])) params[k] = e[k];
       return { uid: 'plan-' + S.clientId + '-' + e.id, name: e.name, lat: e.lat, lon: e.lon, freqMHz: e.freqMHz, params };
     });
     fetch(LIVE.url + '/update' + (LIVE.q || ''), { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ origin: S.clientId, source: 'shared plan', items }) })

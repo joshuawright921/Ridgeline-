@@ -96,6 +96,43 @@ test('coverage grid: line of sight on the near side, shadow behind the ridge', (
   assert.ok(E.isoSegments(r.out, g.nx, g.ny, -90).length > 0, 'contours produced');
 });
 
+// ---- Altitude reference (AGL / MSL) ----
+test('MSL transmitter: same physical height as AGL gives the same loss', () => {
+  const T = new E.Terrain([load('n38w105.dt1')]), set = { stepM: 30, maxSamples: 2000, model: 'deygout' };
+  const g = T.elev(38.5, -104.6); // 1800 m
+  const agl = E.pathLoss(T, 38.5, -104.6, 38.5, -104.4, 150, 2, 50, set);
+  const msl = E.pathLoss(T, 38.5, -104.6, 38.5, -104.4, g + 150, 2, 50, set, null, false, { tx: 'msl' });
+  near(msl.total, agl.total, 1e-9, 'loss'); near(msl.aglTx, 150, 1e-9, 'AGL at the transmitter');
+});
+
+test('MSL aircraft over the ridge clears it; same height AGL on the near side does not', () => {
+  const T = new E.Terrain([load('n38w105.dt1')]), set = { stepM: 30, maxSamples: 2000, model: 'deygout' };
+  // 2 m antenna each side of a 300 m wall: obstructed. Aircraft at 2600 m MSL (800 m AGL) beyond it: line of sight.
+  const low = E.pathLoss(T, 38.5, -104.6, 38.5, -104.4, 2, 2, 50, set);
+  const air = E.pathLoss(T, 38.5, -104.6, 38.5, -104.4, 2, 2600, 50, set, null, false, { rx: 'msl' });
+  assert.strictEqual(low.los, false); assert.strictEqual(air.los, true);
+  assert.ok(air.total < low.total - 20, 'altitude removes the ridge loss');
+  near(air.aglRx, 800, 1e-9, 'aircraft height above ground');
+});
+
+test('MSL altitude below the terrain is put on the ground and flagged', () => {
+  const T = new E.Terrain([load('n38w105.dt1')]), set = { stepM: 30, maxSamples: 2000, model: 'deygout' };
+  const p = E.pathLoss(T, 38.5, -104.6, 38.5, -104.5, 1000, 2, 50, set, null, false, { tx: 'msl' });
+  assert.ok(p.txBelow); near(p.aglTx, 0, 1e-9, 'clamped to the ground');
+});
+
+test('coverage grid with MSL receivers: blank where the ground is above the aircraft', () => {
+  const T = new E.Terrain([load('n38w105.dt1')]);
+  const em = { lat: 38.5, lon: -104.6, freqMHz: 50, powerW: 5, txGain: 2, txLoss: 1, txHeight: 3, rxHeight: 2000, rxAltRef: 'msl',
+    rxGain: 2, rxLoss: 1, rxSens: -110, radiusKm: 15, antType: 'omni' };
+  const g = E.makeGrid([em], 200);
+  const r = E.computeRows(T, g, em, { stepM: 90, maxSamples: 400, kFactor: 4 / 3, model: 'deygout', edges: 2 }, 0, g.ny);
+  const j = Math.floor(g.ny / 2), at = (lon) => j * g.nx + Math.floor((lon - g.west) / g.dLon);
+  assert.ok(Number.isNaN(r.out[at(-104.5)]), 'on the 2100 m wall the 2000 m aircraft would be inside the terrain');
+  assert.ok(Number.isFinite(r.out[at(-104.45)]), 'beyond the wall the aircraft (200 m AGL) has a value');
+  assert.ok(r.los[at(-104.7)], 'near side is line of sight');
+});
+
 // ---- MGRS ----
 test('MGRS matches reference library on 401 points (zone padding ignored)', () => {
   const pts = require('./mg.json'); let bad = 0, maxErr = 0;

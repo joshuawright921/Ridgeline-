@@ -15,7 +15,8 @@ Ridgeline loads DTED elevation data, models your radios, jammers and direction-f
 | | |
 |---|---|
 | **Terrain** | Reads DTED 0/1/2 and SRTM `.hgt`. Mixes levels: DTED2 wins where it exists, and its voids are filled from DTED1. A synthetic demo terrain is built in. |
-| **Emitters** | Power, frequency, antenna gain and pattern (omni or sector), mast height, line loss, receiver sensitivity and coverage radius from 1 to 150 km. Starter templates for common radio classes, jammers, DF teams and enemy emitters. |
+| **Emitters** | Power, frequency, antenna gain and pattern (omni or sector), line loss, receiver sensitivity and coverage radius from 1 to 150 km. Starter templates for common radio classes, jammers, DF teams, enemy emitters and UAS. |
+| **UAS and aircraft** | Antenna heights above ground (AGL) or at a fixed altitude above sea level (MSL), so a UAS relay, jammer or enemy drone holds its altitude as the terrain changes under it. Map coverage to receivers flying at an altitude, too. |
 | **Propagation** | Free-space loss plus terrain diffraction (ITU-R P.526 knife-edge), using Deygout (conservative) or Bullington (optimistic), with earth curvature and optional clutter loss. Runs in parallel in the browser. |
 | **Views** | Received signal (red = weak, green = strong), link status against each receiver's threshold, line of sight, jamming effect (J/S), signature/EMCON (where the enemy can hear you) and DF coverage. |
 | **Lines of bearing** | Predicts which DF teams can hold an enemy emitter, then draws the LOB, cut or fix with a 95% error ellipse and MGRS grid. Bearings your teams report can be entered by hand. |

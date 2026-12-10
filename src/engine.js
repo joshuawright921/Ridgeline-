@@ -352,7 +352,10 @@
   }
 
   /* Point-to-point path analysis. Returns losses and (optionally) the profile. */
-  E.pathLoss = function (terrain, lat1, lon1, lat2, lon2, hTx, hRx, fMHz, set, bufs, wantProfile) {
+  /* hTx and hRx are metres above ground level by default. refs = { tx: 'msl', rx: 'msl' } makes either one
+     an altitude above mean sea level instead (aircraft and UAS holding an altitude). An MSL end that would be
+     below the terrain is put on the ground and flagged (res.txBelow / res.rxBelow). */
+  E.pathLoss = function (terrain, lat1, lon1, lat2, lon2, hTx, hRx, fMHz, set, bufs, wantProfile, refs) {
     const D = Math.max(1, E.distM(lat1, lon1, lat2, lon2));
     const step = set.stepM || 90, maxS = set.maxSamples || 400;
     const n = Math.max(3, Math.min(maxS, Math.ceil(D / step) + 1));
@@ -366,7 +369,9 @@
       ground[i] = g; dist[i] = di;
       z[i] = g + di * (D - di) / kR; // earth bulge
     }
-    const h0 = ground[0] + hTx, h1 = ground[n - 1] + hRx;
+    const txMSL = !!(refs && refs.tx === 'msl'), rxMSL = !!(refs && refs.rx === 'msl');
+    const g0 = ground[0], g1 = ground[n - 1];
+    const h0 = txMSL ? Math.max(hTx, g0) : g0 + hTx, h1 = rxMSL ? Math.max(hRx, g1) : g1 + hRx;
     const lam = 299.792458 / fMHz;
     const fspl = E.fsplDb(D, fMHz);
     const info = { v: -1e9, h: -1e9, i: -1 };
@@ -375,7 +380,8 @@
     else if (set.model !== 'fspl') diff = deygout(z, dist, 0, n - 1, h0, h1, lam, set.edges == null ? 2 : set.edges, info);
     else deygout(z, dist, 0, n - 1, h0, h1, lam, 0, info);
     const clutter = (set.clutterDbPerKm || 0) * D / 1000;
-    const res = { d: D, fspl, diff, clutter, total: fspl + diff + clutter, los: info.h <= 0, v: info.v };
+    const res = { d: D, fspl, diff, clutter, total: fspl + diff + clutter, los: info.h <= 0, v: info.v,
+      aglTx: h0 - g0, aglRx: h1 - g1, txBelow: txMSL && hTx < g0, rxBelow: rxMSL && hRx < g1 };
     if (wantProfile) {
       res.profile = { n, dist: Array.from(dist.subarray(0, n)), ground: Array.from(ground.subarray(0, n)), bulged: Array.from(z.subarray(0, n)), h0, h1, lam, obstruction: info.i };
     }
@@ -419,6 +425,7 @@
     const nx = grid.nx, rows = r1 - r0;
     const out = new Float32Array(nx * rows), los = new Uint8Array(nx * rows);
     const R = em.radiusKm * 1000, bufs = {};
+    const refs = { tx: em.altRef === 'msl' ? 'msl' : 'agl', rx: em.rxAltRef === 'msl' ? 'msl' : 'agl' };
     const cosL = Math.cos(em.lat * D2R);
     for (let j = r0; j < r1; j++) {
       const lat = grid.north - (j + 0.5) * grid.dLat;
@@ -427,7 +434,8 @@
         const k = (j - r0) * nx + i;
         const dy = (lat - em.lat) * 111320, dx = (lon - em.lon) * 111320 * cosL;
         if (dx * dx + dy * dy > R * R) { out[k] = NaN; continue; }
-        const p = E.pathLoss(terrain, em.lat, em.lon, lat, lon, em.txHeight, em.rxHeight, em.freqMHz, set, bufs, false);
+        const p = E.pathLoss(terrain, em.lat, em.lon, lat, lon, em.txHeight, em.rxHeight, em.freqMHz, set, bufs, false, refs);
+        if (p.rxBelow) { out[k] = NaN; continue; } // an aircraft at this MSL altitude would be inside the terrain here
         const brg = E.bearing(em.lat, em.lon, lat, lon);
         out[k] = E.rxLevel(em, p.total, brg);
         los[k] = p.los ? 1 : 0;

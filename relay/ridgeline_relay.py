@@ -23,6 +23,7 @@ Examples
 
   Push a position from any script:
       curl -X POST http://localhost:8765/update -d "{\"uid\":\"r1\",\"name\":\"Retrans 1\",\"lat\":38.7,\"lon\":-104.8,\"freqMHz\":52.5}"
+      Add "altAglM" (metres above ground) or "altMslM" (fixed altitude, e.g. a UAS) to set the antenna height.
 
 Get approval from your network/cyber authority before running a listening service on a government network.
 """
@@ -118,6 +119,12 @@ def clean_item(i, source):
     f = num(i.get('freqMHz'))
     if f:
         t['freqMHz'] = f
+    # Optional antenna altitude: altAglM (above ground) or altMslM (above sea level, e.g. a UAS)
+    agl, msl = num(i.get('altAglM')), num(i.get('altMslM'))
+    if agl is not None:
+        t['altM'], t['altRef'] = agl, 'agl'
+    elif msl is not None:
+        t['altM'], t['altRef'] = msl, 'msl'
     if isinstance(i.get('params'), dict):
         t['params'] = {k: v for k, v in i['params'].items() if isinstance(v, (int, float, str, bool)) and len(str(v)) < 40}
     if i.get('origin'):
@@ -153,6 +160,13 @@ def entity_to_track(ent):
     }
     if f:
         t['freqMHz'] = f / 1e6
+    # Altitude. Lattice gives height above ground (AGL) and/or above the WGS84 ellipsoid (HAE), not MSL.
+    # Prefer AGL; otherwise use HAE as MSL (they differ by the local geoid height, tens of metres).
+    agl, hae = num(pos.get('altitudeAglMeters')), num(pos.get('altitudeHaeMeters'))
+    if agl is not None:
+        t['altM'], t['altRef'] = agl, 'agl'
+    elif hae is not None:
+        t['altM'], t['altRef'] = hae, 'msl'
     rssi = num(sig.get('receivedSignalStrengthDbm'))
     if rssi is not None:
         t['rssiDbm'] = rssi
