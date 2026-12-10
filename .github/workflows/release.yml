@@ -1,12 +1,20 @@
 name: Release
 
-# Push a tag such as v1.0.0 to publish a release:
-#   git tag -a v1.0.0 -m "Ridgeline 1.0.0" && git push origin v1.0.0
-# Release notes come from .github/release-notes/<tag>.md if that file exists.
+# Two ways to publish:
+#  - On GitHub: Releases -> Draft a new release -> new tag such as v1.2.0 -> Publish.
+#    This workflow then builds the app and attaches the files to that release.
+#  - From git: push a tag such as v1.2.0. The release is created for you.
+# Release notes come from .github/release-notes/<tag>.md if that file exists
+# (used when this workflow creates the release, or when a published release has no notes).
 
 on:
   push:
     tags: ['v*']
+  release:
+    types: [published]
+
+concurrency:
+  group: release-${{ github.event.release.tag_name || github.ref_name }}
 
 permissions:
   contents: write
@@ -37,8 +45,10 @@ jobs:
           npm run guide
 
       - name: Package
+        env:
+          TAG: ${{ github.event.release.tag_name || github.ref_name }}
         run: |
-          tag="${GITHUB_REF_NAME}"
+          tag="$TAG"
           mkdir -p "pkg/Ridgeline-${tag}"
           cp dist/Ridgeline.html relay/ridgeline_relay.py dist/Ridgeline_User_Guide.docx "pkg/Ridgeline-${tag}/"
           cp LICENSE.md SECURITY.md "pkg/Ridgeline-${tag}/"
@@ -49,13 +59,16 @@ jobs:
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || github.ref_name }}
         run: |
-          tag="${GITHUB_REF_NAME}"
+          tag="$TAG"
           notes=".github/release-notes/${tag}.md"
-          if [ -f "$notes" ]; then args=(--notes-file "$notes"); else args=(--generate-notes); fi
-          gh release create "$tag" \
-            "pkg/Ridgeline-${tag}.zip" \
-            dist/Ridgeline.html \
-            dist/Ridgeline_User_Guide.docx \
-            pkg/SHA256SUMS.txt \
-            --title "Ridgeline ${tag#v}" "${args[@]}"
+          files=("pkg/Ridgeline-${tag}.zip" dist/Ridgeline.html dist/Ridgeline_User_Guide.docx pkg/SHA256SUMS.txt)
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "${files[@]}" --clobber
+            body=$(gh release view "$tag" --json body --jq .body)
+            if [ -z "$body" ] && [ -f "$notes" ]; then gh release edit "$tag" --notes-file "$notes"; fi
+          else
+            if [ -f "$notes" ]; then args=(--notes-file "$notes"); else args=(--generate-notes); fi
+            gh release create "$tag" "${files[@]}" --title "Ridgeline ${tag#v}" "${args[@]}"
+          fi

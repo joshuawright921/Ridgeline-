@@ -41,3 +41,6 @@ desktop.ini
 .vscode/
 .idea/
 ~$*
+
+# Release packaging output
+pkg/
